@@ -37,16 +37,27 @@ public partial class SafeZone : MeshInstance3D
     {
         if (Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
 
-        CurrentRadius = Mathf.Max(CurrentRadius * 0.8f, 5.0f);
-        Rpc(nameof(SyncZoneRadiusRpc), CurrentRadius);
+        float newRadius = Mathf.Max(CurrentRadius * 0.7f, 5.0f);
 
-        GD.Print($"[Server] Safe Zone Shrinked! New Radius: {CurrentRadius}");
+        // পুরনো জোনের পরিধির ভেতরের যেকোনো পয়েন্টকে নতুন কেন্দ্রবিন্দু (Sub-center) বানানোর লজিক
+        float maxOffset = CurrentRadius - newRadius;
+        Vector2 randomDir = new Vector2((float)GD.RandRange(-1, 1), (float)GD.RandRange(-1, 1)).Normalized();
+        Vector3 newCenter = GlobalPosition + new Vector3(randomDir.X * maxOffset, 0, randomDir.Y * maxOffset);
+
+        CurrentRadius = newRadius;
+        GlobalPosition = newCenter;
+
+        // সব ক্লায়েন্টকে নতুন রেডিয়াস ও পজিশন পাঠানো
+        Rpc(nameof(SyncZoneRpc), CurrentRadius, GlobalPosition);
+
+        GD.Print($"[Server] Safe Zone Shrinked! New Radius: {CurrentRadius}, New Center: {GlobalPosition}");
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void SyncZoneRadiusRpc(float newRadius)
+    private void SyncZoneRpc(float newRadius, Vector3 newPosition)
     {
         CurrentRadius = newRadius;
+        GlobalPosition = newPosition;
         UpdateZoneScale();
     }
 

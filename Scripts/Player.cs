@@ -32,7 +32,10 @@ public partial class Player : CharacterBody3D
 		SetProcessInput(true);
 		SetPhysicsProcess(isLocalPlayer);
 
-		// Input.MouseMode = Input.MouseModeEnum.Captured; //lock mouse inside game
+		if (IsMultiplayerAuthority())
+		{
+			Input.MouseMode = Input.MouseModeEnum.Captured;
+		}
 	}
 
 	public override void _Input(InputEvent @event)
@@ -126,12 +129,6 @@ public partial class Player : CharacterBody3D
 		}
 	}
 
-	// Player.cs
-
-	// Player.cs
-
-	// Player.cs
-
 	public void TakeDamage(int damage)
 	{
 		if (!Multiplayer.IsServer()) return;
@@ -214,6 +211,20 @@ public partial class Player : CharacterBody3D
 	public override void _UnhandledInput(InputEvent @event)
 	{
 		if (!IsMultiplayerAuthority()) return;
+
+		// ESC চাপলে মাউস কার্সার ফ্রি করার ব্যবস্থা (UI ইন্টারঅ্যাকশনের জন্য)
+		if (@event.IsActionPressed("ui_cancel"))
+		{
+			Input.MouseMode = Input.MouseModeEnum.Visible;
+		}
+
+		if (@event is InputEventMouseButton mouseBtn && mouseBtn.Pressed && mouseBtn.ButtonIndex == MouseButton.Left)
+		{
+			if (Input.MouseMode == Input.MouseModeEnum.Visible)
+			{
+				Input.MouseMode = Input.MouseModeEnum.Captured;
+			}
+		}
 
 		// মাউস দিয়ে ক্যামেরা ও প্লেয়ার ঘোরানোর লজিক
 		if (@event is InputEventMouseMotion mouseMotion)
