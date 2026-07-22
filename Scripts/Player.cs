@@ -12,6 +12,11 @@ public partial class Player : CharacterBody3D
 	private Camera3D _camera;
 	private Label3D _healthDisplay;
 
+	[Export] public AudioStream FireSfx;
+	[Export] public AudioStream DamageSfx;
+
+	private AudioStreamPlayer3D _audioPlayer;
+
 	public override void _Ready()
 	{
 		AddToGroup("Players");
@@ -35,7 +40,35 @@ public partial class Player : CharacterBody3D
 		if (IsMultiplayerAuthority())
 		{
 			Input.MouseMode = Input.MouseModeEnum.Captured;
+			CreateCrosshairUI();
 		}
+
+		if (IsMultiplayerAuthority())
+		{
+			GD.Print($"[PLAYER DEBUG] Local Player '{Name}' spawned at GlobalPosition: {GlobalPosition}");
+			if (_camera != null)
+			{
+				GD.Print($"[PLAYER DEBUG] Camera GlobalPosition: {_camera.GlobalPosition}");
+			}
+		}
+
+		_audioPlayer = new AudioStreamPlayer3D();
+		_audioPlayer.MaxDistance = 50.0f; // ৫০ মিটারের বাইরে সাউন্ড শোনা যাবে না
+		AddChild(_audioPlayer);
+	}
+
+	private void CreateCrosshairUI()
+	{
+		// স্ক্রিনের ঠিক মাঝখানে একটি ছোট প্লাস চিহ্ন (+) ক্রসহেয়ার হিসেবে বসাবে
+		var canvas = new CanvasLayer();
+		var label = new Label();
+		label.Text = "+";
+		label.HorizontalAlignment = HorizontalAlignment.Center;
+		label.VerticalAlignment = VerticalAlignment.Center;
+		label.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+		canvas.AddChild(label);
+		AddChild(canvas);
 	}
 
 	public override void _Input(InputEvent @event)
@@ -100,18 +133,16 @@ public partial class Player : CharacterBody3D
 		Vector3 rayEnd = rayStart + (camForward * 100.0f);
 
 		var query = PhysicsRayQueryParameters3D.Create(rayStart, rayEnd);
-
-		// নিজের শরীরের সব Collision RID বাদ দেওয়া
 		query.Exclude = new Godot.Collections.Array<Rid> { GetRid() };
 
 		var result = spaceState.IntersectRay(query);
+		Vector3 hitPoint = rayEnd;
 
 		if (result.Count > 0)
 		{
+			hitPoint = (Vector3)result["position"];
 			Node collider = (Node)result["collider"];
-			GD.Print($"[Server] {Name} HIT -> {collider.Name}");
 
-			// যদি অন্য কোনো প্লেয়ারকে বা তার চাইল্ড Collision-কে হিট করে
 			Player victim = collider as Player;
 			if (victim == null && collider.GetParent() is Player parentPlayer)
 			{
@@ -123,11 +154,50 @@ public partial class Player : CharacterBody3D
 				victim.TakeDamage(25);
 			}
 		}
-		else
+
+		// RpcMode.AnyPeer দেওয়ার কারণে এখন আর Authority এরর আসবে না
+		Rpc(nameof(ShowBulletImpactRpc), rayStart, hitPoint);
+	}
+
+	// AnyPeer এ পরিবর্তন করা হয়েছে
+	[Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+	private void ShowBulletImpactRpc(Vector3 start, Vector3 end)
+	{
+		if (!IsInsideTree()) return;
+
+		// ট্রাসার লাইন স্পন করা
+		var tracer = new BulletTracer();
+		GetTree().Root.AddChild(tracer);
+		tracer.Setup(start, end);
+
+		// ফায়ারিং ৩ডি সাউন্ড প্লে করা
+		if (FireSfx != null && _audioPlayer != null)
 		{
-			GD.Print($"[Server] {Name} Fired from {rayStart} towards {rayEnd} but MISSED.");
+			_audioPlayer.Stream = FireSfx;
+			_audioPlayer.Play();
 		}
 	}
+	// [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+	// private void ShowBulletImpactRpc(Vector3 start, Vector3 end)
+	// {
+	// 	// নোডটি Scene Tree-তে আছে কিনা তা চেক করে এরর এড়ানো
+	// 	if (!IsInsideTree()) return;
+
+	// 	var meshInst = new MeshInstance3D();
+	// 	var sphereMesh = new SphereMesh { Radius = 0.08f, Height = 0.16f };
+	// 	meshInst.Mesh = sphereMesh;
+
+	// 	GetTree().Root.AddChild(meshInst);
+	// 	meshInst.GlobalPosition = end;
+
+	// 	GetTree().CreateTimer(0.5f).Timeout += () =>
+	// 	{
+	// 		if (GodotObject.IsInstanceValid(meshInst))
+	// 		{
+	// 			meshInst.QueueFree();
+	// 		}
+	// 	};
+	// }
 
 	public void TakeDamage(int damage)
 	{
@@ -142,41 +212,73 @@ public partial class Player : CharacterBody3D
 		{
 			GD.Print($"[Server] Player {Name} died!");
 
+			long targetPeerId = (long)GetMultiplayerAuthority();
+
+			// 💡 int[] GetPeers() ব্যবহার করে ক্লিন চেক
+			bool isPeerConnected = false;
+			if (targetPeerId == 1) // Host নিজে
+			{
+				isPeerConnected = true;
+			}
+			else
+			{
+				int[] connectedPeers = Multiplayer.GetPeers();
+				foreach (int peerId in connectedPeers)
+				{
+					if (peerId == targetPeerId)
+					{
+						isPeerConnected = true;
+						break;
+					}
+				}
+			}
+
+			// ক্লায়েন্ট এখনো কানেক্টেড থাকলে তাকে Death UI দেখানোর RPC পাঠানো
+			if (isPeerConnected)
+			{
+				RpcId(targetPeerId, nameof(ClientShowDeathUiRpc));
+			}
+
+			RemoveFromGroup("Players");
+
 			if (GetParent() is MainManager mainManager)
 			{
 				mainManager.CheckVictoryCondition();
 			}
 
-			// C++ Engine Cache Error সম্পূর্ণ বন্ধ করার নিরাপদ উপায়
-			DespawnNetworked();
+			// 0.1s ডিলে দিয়ে Despawn করা যেন RPC মেসেজ ক্লায়েন্ট পেয়ে যায়
+			GetTree().CreateTimer(0.1f).Timeout += () =>
+			{
+				if (GodotObject.IsInstanceValid(this))
+				{
+					DespawnNetworked();
+				}
+			};
 		}
 	}
 
 	private async void DespawnNetworked()
 	{
-		// ১. প্লেয়ারকে "Players" গ্রুপ থেকে সরিয়ে নেওয়া
-		if (IsInGroup("Players"))
-		{
-			RemoveFromGroup("Players");
-		}
+		// ইনপুট এবং ফিজিক্স প্রসেস বন্ধ
+		SetProcessInput(false);
+		SetPhysicsProcess(false);
 
-		// ২. MultiplayerSynchronizer টিকে আগে নোড ট্রি থেকে রিমুভ ও ফ্রি করে দেওয়া
-		// এটি স্পনার প্লেয়ার ডিলিট করার আগেই নেটওয়ার্ক সিঙ্ক্রোনাইজেশন নিরাপদভাবে বন্ধ করে দেয়
+		// ১. সিঙ্ক্রোনাইজার বন্ধ ও রিমুভ
 		var sync = GetNodeOrNull<MultiplayerSynchronizer>("MultiplayerSynchronizer");
 		if (sync != null && IsInstanceValid(sync))
 		{
 			sync.SetProcess(false);
 			sync.SetPhysicsProcess(false);
-			sync.QueueFree(); // সিঙ্ক্রোনাইজার আগে ডিলিট হবে
+			sync.QueueFree();
 		}
 
-		// ৩. ১ ফ্রেম অপেক্ষা করা যেন সিঙ্ক্রোনাইজার মেমোরি থেকে পুরোপুরি ক্লিন হয়
+		// ২. ১ ফ্রেম অপেক্ষা
 		if (IsInsideTree())
 		{
 			await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 		}
 
-		// ৪. এবার প্লেয়ার নোডকে ফ্রি করা
+		// ৩. নোড রিমুভ
 		if (IsInstanceValid(this))
 		{
 			QueueFree();
@@ -243,4 +345,21 @@ public partial class Player : CharacterBody3D
 			}
 		}
 	}
+
+	[Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+	private void ClientShowDeathUiRpc()
+	{
+		// সিনের যে স্থানেই থাকুক HUDManager খুঁজে বের করা
+		HUDManager hud = GetTree().Root.FindChild("HUDManager", recursive: true, owned: false) as HUDManager;
+
+		if (hud != null)
+		{
+			hud.ShowDeathScreen();
+		}
+		else
+		{
+			GD.PrintErr("❌ [ERROR] HUDManager node not found when showing Death Screen!");
+		}
+	}
+
 }

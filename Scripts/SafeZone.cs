@@ -11,12 +11,27 @@ public partial class SafeZone : MeshInstance3D
 
     private Timer _damageTimer;
     private Timer _shrinkTimer;
+    private bool _isGameOver = false;
 
     public override void _Ready()
     {
+        // 💡 সেফটি চেক: গেম শুরু না হওয়া পর্যন্ত (বা নেটওয়ার্ক না থাকলে) SafeZone অদৃশ্য ও নিস্ক্রিয় থাকবে
+        if (!Multiplayer.HasMultiplayerPeer() || Multiplayer.MultiplayerPeer.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Connected)
+        {
+            Hide();
+            SetProcess(false);
+            SetPhysicsProcess(false);
+            return;
+        }
+
+        Show();
+        SetProcess(true);
+        SetPhysicsProcess(true);
+
         CurrentRadius = InitialRadius;
         UpdateZoneScale();
 
+        // শুধুমাত্র সার্ভার/হোস্ট ড্যামেজ এবং শ্রাঙ্ক টাইমার পরিচালনা করবে
         if (Multiplayer.IsServer())
         {
             _damageTimer = new Timer();
@@ -35,11 +50,11 @@ public partial class SafeZone : MeshInstance3D
 
     private void ShrinkZone()
     {
-        if (Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
+        if (_isGameOver || !Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
 
         float newRadius = Mathf.Max(CurrentRadius * 0.7f, 5.0f);
 
-        // পুরনো জোনের পরিধির ভেতরের যেকোনো পয়েন্টকে নতুন কেন্দ্রবিন্দু (Sub-center) বানানোর লজিক
+        // Sub-Center Randomization
         float maxOffset = CurrentRadius - newRadius;
         Vector2 randomDir = new Vector2((float)GD.RandRange(-1, 1), (float)GD.RandRange(-1, 1)).Normalized();
         Vector3 newCenter = GlobalPosition + new Vector3(randomDir.X * maxOffset, 0, randomDir.Y * maxOffset);
@@ -47,10 +62,7 @@ public partial class SafeZone : MeshInstance3D
         CurrentRadius = newRadius;
         GlobalPosition = newCenter;
 
-        // সব ক্লায়েন্টকে নতুন রেডিয়াস ও পজিশন পাঠানো
         Rpc(nameof(SyncZoneRpc), CurrentRadius, GlobalPosition);
-
-        GD.Print($"[Server] Safe Zone Shrinked! New Radius: {CurrentRadius}, New Center: {GlobalPosition}");
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
@@ -68,31 +80,29 @@ public partial class SafeZone : MeshInstance3D
 
     private void OnDamageTick()
     {
-        // ১. নেটওয়ার্ক কানেকশন বন্ধ হয়ে গেলে বা পিয়ার না থাকলে প্রসেস করবে না
-        if (Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
+        if (_isGameOver || !Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
 
         var players = GetTree().GetNodesInGroup("Players");
         foreach (Node node in players)
         {
-            // ২. নোডটি মেমোরিতে ভ্যালিড আছে কিনা চেক করা (Disconnection crash প্রতিরোধে)
-            if (IsInstanceValid(node) && node is Player player)
+            if (IsInstanceValid(node) && node.IsInsideTree() && node is Player player)
             {
                 Vector2 playerPos = new Vector2(player.GlobalPosition.X, player.GlobalPosition.Z);
                 Vector2 zonePos = new Vector2(ZoneCenter.X, ZoneCenter.Z);
 
                 if (playerPos.DistanceTo(zonePos) > CurrentRadius)
                 {
-                    GD.Print($"[Server] Player {player.Name} is OUTSIDE the safe zone!");
                     player.TakeDamage(ZoneDamage);
                 }
             }
         }
     }
 
-    // গেম শেষ হলে টাইমার ক্লিনআপ করার পদ্ধতি
+    // MainManager থেকে গেম ওভার হলে এটি কল হবে
     public void StopZoneTimers()
     {
-        if (_damageTimer != null) _damageTimer.Stop();
-        if (_shrinkTimer != null) _shrinkTimer.Stop();
+        _isGameOver = true;
+        if (IsInstanceValid(_damageTimer)) _damageTimer.Stop();
+        if (IsInstanceValid(_shrinkTimer)) _shrinkTimer.Stop();
     }
 }

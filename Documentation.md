@@ -209,7 +209,10 @@ public partial class MainManager : Node3D
 	private Button _hostButton;
 	private Button _joinButton;
 	private Node3D _spawnPointsNode;
+
+	// ১. দুটি স্পনার নোডের জন্য রেফারেন্স ডিক্লেয়ার করা
 	private MultiplayerSpawner _playerSpawner;
+	private MultiplayerSpawner _lootSpawner;
 
 	private readonly List<Marker3D> _spawnPoints = new();
 
@@ -219,11 +222,12 @@ public partial class MainManager : Node3D
 		_ipInput = GetNode<LineEdit>("CanvasLayer/UIRoot/VBoxContainer/IPInput");
 		_hostButton = GetNode<Button>("CanvasLayer/UIRoot/VBoxContainer/HostButton");
 		_joinButton = GetNode<Button>("CanvasLayer/UIRoot/VBoxContainer/JoinButton");
-		
-		// ১. নির্দিষ্ট PlayerSpawner নোডটি খুঁজে নেওয়া
-		_playerSpawner = GetNode<MultiplayerSpawner>("PlayerSpawner");
 
-		// ২. কাস্টম স্পন ফাংশন সেট করা (নিশ্চিত করুন Inspector-এ PlayerSpawner-এর Auto Spawn List ফাঁকা আছে)
+		// ২. আপনার Scene Tree-এর সঠিক নাম অনুযায়ী স্পনার দুটি নোড খুঁজে নেওয়া
+		_playerSpawner = GetNode<MultiplayerSpawner>("PlayerSpawner");
+		_lootSpawner = GetNodeOrNull<MultiplayerSpawner>("LootSpawner");
+
+		// ৩. PlayerSpawner-এর জন্য কাস্টম স্পন ফাংশন অ্যাসাইন করা
 		_playerSpawner.SpawnFunction = Callable.From<Dictionary, Node>(CustomSpawnPlayer);
 
 		if (SpawnPointsPath != null && !SpawnPointsPath.IsEmpty)
@@ -238,7 +242,7 @@ public partial class MainManager : Node3D
 		}
 		else
 		{
-			GD.PrintErr("SpawnPointsPath is not assigned in MainManager!");
+			GD.PrintErr("SpawnPointsPath is not assigned in MainManager Inspector!");
 		}
 
 		_hostButton.Pressed += OnHostPressed;
@@ -259,9 +263,9 @@ public partial class MainManager : Node3D
 
 			SpawnPlayer(Multiplayer.GetUniqueId());
 
-			// টেস্ট করার জন্য দুটি লুট স্পন করা
-			SpawnLoot(new Vector3(2, 1, 2));
-			SpawnLoot(new Vector3(-2, 1, -2));
+			// প্লেয়ার স্পন পয়েন্ট (6,0,0) ও (-6,0,0) থেকে দূরে ম্যাপের মাঝে লুট স্পন করা
+			SpawnLoot(new Vector3(0, 0.5f, 3));
+			SpawnLoot(new Vector3(0, 0.5f, -3));
 		}
 	}
 
@@ -296,24 +300,28 @@ public partial class MainManager : Node3D
 
 	private void SpawnPlayer(long peerId)
 	{
-		if (PlayerScene == null)
-		{
-			GD.PrintErr("PlayerScene is not assigned in MainManager!");
-			return;
-		}
+		if (PlayerScene == null) return;
 
 		Vector3 spawnPos = Vector3.Zero;
+
 		if (_spawnPoints.Count > 0)
 		{
-			int idx = (int)(GD.Randi() % _spawnPoints.Count);
+			// Peer ID অনুযায়ী একেকজনকে একেক Marker3D-তে পাঠানো
+			int idx = (int)(Mathf.Abs(peerId) % _spawnPoints.Count);
 			spawnPos = _spawnPoints[idx].GlobalPosition;
+		}
+		else
+		{
+			// Marker3D না থাকলে লোকাল পজিশন আলাদা করা (Host ডানে, Client বামে)
+			float xOffset = (peerId == 1) ? 4.0f : -4.0f;
+			spawnPos = new Vector3(xOffset, 1.0f, 0);
 		}
 
 		var data = new Dictionary
-		{
-			{ "peer_id", peerId },
-			{ "position", spawnPos }
-		};
+			{
+				{ "peer_id", peerId },
+				{ "position", spawnPos }
+			};
 
 		_playerSpawner.Spawn(data);
 	}
@@ -351,10 +359,13 @@ public partial class MainManager : Node3D
 		}
 
 		var loot = LootItemScene.Instantiate<LootItem>();
+
+		// ১. পজিশন ও ইউনিক নাম আগেই দিন
+		loot.Name = $"Loot_{GD.Randi()}";
 		loot.Position = position;
-		
-		// LootSpawner অটোমেটিক এই নোডকে নেটওয়ার্কে সিঙ্ক করে পাঠাবে (Auto Spawn List অনুযায়ী)
-		AddChild(loot, true); 
+
+		// ২. এবার স্পনারের অধীনে নোডটি যুক্ত করুন
+		AddChild(loot, true);
 	}
 
 	public void CheckVictoryCondition()
@@ -365,15 +376,23 @@ public partial class MainManager : Node3D
 		{
 			var alivePlayers = GetTree().GetNodesInGroup("Players");
 
-			if (alivePlayers.Count == 1)
+			// ১ জন বা কম জীবিত প্লেয়ার থাকলে গেম ওভার
+			if (alivePlayers.Count <= 1)
 			{
-				Player winner = alivePlayers[0] as Player;
-				GD.Print($"🏆 [Server] GAME OVER! Winner is: {winner.Name}");
-
-				var safeZone = GetNodeOrNull<SafeZone>("SafeZone");
+				// সেফ জোনের ড্যামেজ ও Shrink বন্ধ করে দেওয়া
+				var safeZone = GetNodeOrNull<SafeZone>("MeshInstance3D"); // Scene Tree অনুযায়ী SafeZone-এর নাম
+				if (safeZone == null)
+				{
+					safeZone = GetNodeOrNull<SafeZone>("SafeZone");
+				}
 				safeZone?.StopZoneTimers();
 
-				Rpc(nameof(ShowVictoryScreenRpc), winner.Name);
+				if (alivePlayers.Count == 1)
+				{
+					Player winner = alivePlayers[0] as Player;
+					GD.Print($"🏆 [Server] GAME OVER! Winner is: {winner.Name}");
+					Rpc(nameof(ShowVictoryScreenRpc), winner.Name);
+				}
 			}
 		};
 	}
@@ -424,7 +443,34 @@ public partial class Player : CharacterBody3D
 		SetProcessInput(true);
 		SetPhysicsProcess(isLocalPlayer);
 
-		// Input.MouseMode = Input.MouseModeEnum.Captured; //lock mouse inside game
+		if (IsMultiplayerAuthority())
+		{
+			Input.MouseMode = Input.MouseModeEnum.Captured;
+			CreateCrosshairUI();
+		}
+
+		if (IsMultiplayerAuthority())
+		{
+			GD.Print($"[PLAYER DEBUG] Local Player '{Name}' spawned at GlobalPosition: {GlobalPosition}");
+			if (_camera != null)
+			{
+				GD.Print($"[PLAYER DEBUG] Camera GlobalPosition: {_camera.GlobalPosition}");
+			}
+		}
+	}
+
+	private void CreateCrosshairUI()
+	{
+		// স্ক্রিনের ঠিক মাঝখানে একটি ছোট প্লাস চিহ্ন (+) ক্রসহেয়ার হিসেবে বসাবে
+		var canvas = new CanvasLayer();
+		var label = new Label();
+		label.Text = "+";
+		label.HorizontalAlignment = HorizontalAlignment.Center;
+		label.VerticalAlignment = VerticalAlignment.Center;
+		label.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+
+		canvas.AddChild(label);
+		AddChild(canvas);
 	}
 
 	public override void _Input(InputEvent @event)
@@ -489,18 +535,16 @@ public partial class Player : CharacterBody3D
 		Vector3 rayEnd = rayStart + (camForward * 100.0f);
 
 		var query = PhysicsRayQueryParameters3D.Create(rayStart, rayEnd);
-
-		// নিজের শরীরের সব Collision RID বাদ দেওয়া
 		query.Exclude = new Godot.Collections.Array<Rid> { GetRid() };
 
 		var result = spaceState.IntersectRay(query);
+		Vector3 hitPoint = rayEnd;
 
 		if (result.Count > 0)
 		{
+			hitPoint = (Vector3)result["position"];
 			Node collider = (Node)result["collider"];
-			GD.Print($"[Server] {Name} HIT -> {collider.Name}");
 
-			// যদি অন্য কোনো প্লেয়ারকে বা তার চাইল্ড Collision-কে হিট করে
 			Player victim = collider as Player;
 			if (victim == null && collider.GetParent() is Player parentPlayer)
 			{
@@ -512,17 +556,33 @@ public partial class Player : CharacterBody3D
 				victim.TakeDamage(25);
 			}
 		}
-		else
-		{
-			GD.Print($"[Server] {Name} Fired from {rayStart} towards {rayEnd} but MISSED.");
-		}
+
+		// RpcMode.AnyPeer দেওয়ার কারণে এখন আর Authority এরর আসবে না
+		Rpc(nameof(ShowBulletImpactRpc), rayStart, hitPoint);
 	}
 
-	// Player.cs
+	// AnyPeer এ পরিবর্তন করা হয়েছে
+	[Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+	private void ShowBulletImpactRpc(Vector3 start, Vector3 end)
+	{
+		// নোডটি Scene Tree-তে আছে কিনা তা চেক করে এরর এড়ানো
+		if (!IsInsideTree()) return;
 
-	// Player.cs
+		var meshInst = new MeshInstance3D();
+		var sphereMesh = new SphereMesh { Radius = 0.08f, Height = 0.16f };
+		meshInst.Mesh = sphereMesh;
 
-	// Player.cs
+		GetTree().Root.AddChild(meshInst);
+		meshInst.GlobalPosition = end;
+
+		GetTree().CreateTimer(0.5f).Timeout += () =>
+		{
+			if (GodotObject.IsInstanceValid(meshInst))
+			{
+				meshInst.QueueFree();
+			}
+		};
+	}
 
 	public void TakeDamage(int damage)
 	{
@@ -607,6 +667,20 @@ public partial class Player : CharacterBody3D
 	{
 		if (!IsMultiplayerAuthority()) return;
 
+		// ESC চাপলে মাউস কার্সার ফ্রি করার ব্যবস্থা (UI ইন্টারঅ্যাকশনের জন্য)
+		if (@event.IsActionPressed("ui_cancel"))
+		{
+			Input.MouseMode = Input.MouseModeEnum.Visible;
+		}
+
+		if (@event is InputEventMouseButton mouseBtn && mouseBtn.Pressed && mouseBtn.ButtonIndex == MouseButton.Left)
+		{
+			if (Input.MouseMode == Input.MouseModeEnum.Visible)
+			{
+				Input.MouseMode = Input.MouseModeEnum.Captured;
+			}
+		}
+
 		// মাউস দিয়ে ক্যামেরা ও প্লেয়ার ঘোরানোর লজিক
 		if (@event is InputEventMouseMotion mouseMotion)
 		{
@@ -626,9 +700,7 @@ public partial class Player : CharacterBody3D
 	}
 }
 
-
 ```
-
 
 LootItem.cs
 ```csharp
@@ -641,30 +713,53 @@ public partial class LootItem : Area3D
 
 	public override void _Ready()
 	{
+		// ১. সার্ভার লজিক: কেবল সার্ভারেই পলিগন / বডি এন্ট্রি কানেক্ট করা নিরাপদ
 		BodyEntered += OnBodyEntered;
+
+		// ২. ক্লায়েন্ট ভিজ্যুয়াল সেফটি চেক
+		var mesh = GetNodeOrNull<MeshInstance3D>("MeshInstance3D");
+
+		long peerId = Multiplayer.GetUniqueId();
+		bool isServer = Multiplayer.IsServer();
+		string role = isServer ? "HOST" : $"CLIENT ({peerId})";
+
+		if (mesh != null)
+		{
+			GD.Print($"    -> Mesh Position  : {mesh.Position}");
+			GD.Print($"    -> Mesh Scale     : {mesh.Scale}");
+			mesh.Visible = true;
+		}
+		else
+		{
+			GD.PrintErr($"    -> MeshInstance3D MISSING on {role}!");
+		}
+
+		Visible = true;
 	}
 
 	private void OnBodyEntered(Node3D body)
 	{
+		// সার্ভার ছাড়া অন্য কেউ পিকআপ লজিক প্রসেস করবে না
 		if (!Multiplayer.IsServer()) return;
 		if (_isPickedUp) return;
 
-		// Group check বা Type check
+		// প্লেয়ার গ্রুপ বা প্লেয়ার টাইপ চেক
 		if (body.IsInGroup("Players") || body is Player)
 		{
 			if (body is Player player)
 			{
-				// প্লেয়ারের যদি ড্যামেজ খেয়ে থাকে (CurrentHealth < MaxHealth)
+				// প্লেয়ারের যদি লাইফ কম থাকে
 				if (player.CurrentHealth < player.MaxHealth)
 				{
 					_isPickedUp = true;
 					player.Heal(HealAmount);
 					GD.Print($"[Server] {player.Name} picked up item! Healed: {HealAmount}");
+
+					// ডুপ্লিকেট ইন্টারঅ্যাকশন এড়াতে কলিশন সাথে সাথে ডিসেবল করা
+					SetDeferred(Area3D.PropertyName.Monitoring, false);
+
+					// MultiplayerSpawner যাতে নিখুঁতভাবে নোডটি নেটওয়ার্ক থেকে ডিলিট করে
 					QueueFree();
-				}
-				else
-				{
-					GD.Print($"[Server] {player.Name} tried to pick loot, but health is already full!");
 				}
 			}
 		}
@@ -672,7 +767,6 @@ public partial class LootItem : Area3D
 }
 
 ```
-
 
 SafeZone.cs
 ```csharp
@@ -689,6 +783,7 @@ public partial class SafeZone : MeshInstance3D
 
     private Timer _damageTimer;
     private Timer _shrinkTimer;
+    private bool _isGameOver = false; // গেম ওভার ফ্ল্যাগ
 
     public override void _Ready()
     {
@@ -713,18 +808,26 @@ public partial class SafeZone : MeshInstance3D
 
     private void ShrinkZone()
     {
-        if (Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
+        if (_isGameOver || Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
 
-        CurrentRadius = Mathf.Max(CurrentRadius * 0.8f, 5.0f);
-        Rpc(nameof(SyncZoneRadiusRpc), CurrentRadius);
+        float newRadius = Mathf.Max(CurrentRadius * 0.7f, 5.0f);
 
-        GD.Print($"[Server] Safe Zone Shrinked! New Radius: {CurrentRadius}");
+        // Sub-Center Randomization
+        float maxOffset = CurrentRadius - newRadius;
+        Vector2 randomDir = new Vector2((float)GD.RandRange(-1, 1), (float)GD.RandRange(-1, 1)).Normalized();
+        Vector3 newCenter = GlobalPosition + new Vector3(randomDir.X * maxOffset, 0, randomDir.Y * maxOffset);
+
+        CurrentRadius = newRadius;
+        GlobalPosition = newCenter;
+
+        Rpc(nameof(SyncZoneRpc), CurrentRadius, GlobalPosition);
     }
 
     [Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
-    private void SyncZoneRadiusRpc(float newRadius)
+    private void SyncZoneRpc(float newRadius, Vector3 newPosition)
     {
         CurrentRadius = newRadius;
+        GlobalPosition = newPosition;
         UpdateZoneScale();
     }
 
@@ -735,36 +838,47 @@ public partial class SafeZone : MeshInstance3D
 
     private void OnDamageTick()
     {
-        // ১. নেটওয়ার্ক কানেকশন বন্ধ হয়ে গেলে বা পিয়ার না থাকলে প্রসেস করবে না
-        if (Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
+        if (_isGameOver || Multiplayer.MultiplayerPeer == null || !Multiplayer.IsServer()) return;
 
         var players = GetTree().GetNodesInGroup("Players");
         foreach (Node node in players)
         {
-            // ২. নোডটি মেমোরিতে ভ্যালিড আছে কিনা চেক করা (Disconnection crash প্রতিরোধে)
-            if (IsInstanceValid(node) && node is Player player)
+            // নোডটি ভ্যালিড এবং ইন্সপেকশনে ফ্রেশ কিনা নিশ্চিত করা
+            if (IsInstanceValid(node) && node.IsInsideTree() && node is Player player)
             {
                 Vector2 playerPos = new Vector2(player.GlobalPosition.X, player.GlobalPosition.Z);
                 Vector2 zonePos = new Vector2(ZoneCenter.X, ZoneCenter.Z);
 
                 if (playerPos.DistanceTo(zonePos) > CurrentRadius)
                 {
-                    GD.Print($"[Server] Player {player.Name} is OUTSIDE the safe zone!");
                     player.TakeDamage(ZoneDamage);
                 }
             }
         }
     }
 
-    // গেম শেষ হলে টাইমার ক্লিনআপ করার পদ্ধতি
+    // MainManager থেকে এই ফাংশনটি কল হবে
     public void StopZoneTimers()
     {
-        if (_damageTimer != null) _damageTimer.Stop();
-        if (_shrinkTimer != null) _shrinkTimer.Stop();
+        _isGameOver = true;
+        if (IsInstanceValid(_damageTimer)) _damageTimer.Stop();
+        if (IsInstanceValid(_shrinkTimer)) _shrinkTimer.Stop();
     }
 }
-
 ```
+
+
+Sprint 2: Gameplay Polish & Visuals শুরু করা দরকার:
+
+গানের শুট ভিজ্যুয়াল (Muzzle Flash & Hit FX): ফায়ার করার পর যেন একটি ট্রাসার লাইন (RayCast Line) এবং দেয়ালে/প্লেয়ারে হিট পার্টিকেল স্পন হয়।
+
+Game Over & Respawn UI:
+	প্লেয়ার মারা গেলে "You Died / Spectating" স্ক্রিন দেখানো।
+	ভিক্টরি স্ক্রিন আসলে ২ সেকেন্ড পর রিস্টার্ট বা মেইন মেনুতে ফেরার বাটন দেয়া।
+
+Sound Effects (SFX):
+	গান-শট, প্লেয়ার ড্যামেজ/হিট শব্দ এবং ইনভেন্টরি পিক-আপ সাউন্ড যুক্ত করা।
+
 
 
 আমি যা যা করতে পারতেচিঃ 
@@ -775,3 +889,21 @@ public partial class SafeZone : MeshInstance3D
 ৪। মাউস লেফ ক্লিক করলে, হেলত করতেচে এবন ০ হলে, প্লেয়ার ব্যানিশ হয়ে যাচ্চে। 
 ৫। হেলত কমলে লোট কালেক্ট করতে পারচি এবন লাইফ বাড়চে। 
 ৬। একটি জোন তৈরি হচ্চে, জোনের বাইরে থাকলে আস্তে আস্তে লাইফ কমে, প্লেয়ার ব্যানিশ হচ্চে। 
+৭। ফায়ার লাইন দেখা যাচ্চে, গুলির আওয়াজ হচ্চে।
+৮। প্লেয়ার মারা গেলে "You Died / Spectating" স্ক্রিন দেখা যাচ্চে। ভিক্টরি স্ক্রিন আসলে ২ সেকেন্ড পর রিস্টার্ট বা মেইন মেনুতে ফেরার বাটন দেকা যাচ্চে।
+
+
+স্প্রিন্ট ৩-এর কাজের তালিকা:
+	ডাইনামিক স্পন সিস্টেম ও ম্যাপ লেআউট (Dynamic Loot System & Map Features):
+		ম্যাপজুড়ে র্যান্ডম স্পন পয়েন্টে গান এবং মেডকিট ছড়ানো।
+		লুট তোলার সময় প্লেয়ারের হাতে ওয়েপন টাইপ অ্যাড হওয়া।
+
+	ইনভেন্টরি ও গান সুইচিং (Gun Switching & Inventory Core):
+		প্রাইমারি (Primary) ও সেকেন্ডারি (Secondary) ওয়েপন স্লট।
+		কিবোর্ডের 1 এবং 2 চেপে বন্দুক পরিবর্তন করার নেটওয়ার্কড লজিক।
+
+	গান ডাটা ও স্ট্যাটস (Weapon Stats System):
+		বিভিন্ন বন্দুকের জন্য আলাদা ড্যামেজ, ফায়ার রেট, এবং রেঞ্জ (যেমন: Pistol vs Rifle)।
+		অ্যামো (Ammo) কাউন্ট এবং রিলোড মেকানিক।
+
+	স্পেক্টেটর ক্যামেরা (Spectator Camera System):	প্লেয়ার মারা যাওয়ার পর বেঁচে থাকা অন্য প্লেয়ারদের ক্যামেরা ভিউ ফলো করা।

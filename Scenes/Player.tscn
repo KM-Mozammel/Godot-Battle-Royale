@@ -1,6 +1,8 @@
 [gd_scene format=3 uid="uid://d22hdvnofp1fk"]
 
 [ext_resource type="Script" uid="uid://d1p23xddyhh2l" path="res://Scripts/Player.cs" id="1_rpqav"]
+[ext_resource type="AudioStream" uid="uid://b812rnw64rgcd" path="res://Scripts/sfx_coin.mp3" id="2_gntrk"]
+[ext_resource type="AudioStream" uid="uid://bgn3cydw0sscj" path="res://Scripts/sfx_jump.mp3" id="3_dewec"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_yt0ii"]
 
@@ -16,6 +18,8 @@ properties/1/replication_mode = 1
 
 [node name="Player" type="CharacterBody3D" unique_id=466921928]
 script = ExtResource("1_rpqav")
+FireSfx = ExtResource("2_gntrk")
+DamageSfx = ExtResource("3_dewec")
 
 [node name="HealthLabel" type="Label3D" parent="." unique_id=1411110399]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)

@@ -13,26 +13,44 @@ public partial class MainManager : Node3D
 	private Button _hostButton;
 	private Button _joinButton;
 	private Node3D _spawnPointsNode;
+
 	private MultiplayerSpawner _playerSpawner;
+	private MultiplayerSpawner _lootSpawner;
 
 	private readonly List<Marker3D> _spawnPoints = new();
 
 	public override void _Ready()
 	{
-		_uiRoot = GetNode<Control>("CanvasLayer/UIRoot");
-		_ipInput = GetNode<LineEdit>("CanvasLayer/UIRoot/VBoxContainer/IPInput");
-		_hostButton = GetNode<Button>("CanvasLayer/UIRoot/VBoxContainer/HostButton");
-		_joinButton = GetNode<Button>("CanvasLayer/UIRoot/VBoxContainer/JoinButton");
-		
-		// ১. নির্দিষ্ট PlayerSpawner নোডটি খুঁজে নেওয়া
-		_playerSpawner = GetNode<MultiplayerSpawner>("PlayerSpawner");
+		// ১. UI প্যানেল বাধ্যতামূলক দৃশ্যমান রাখা
+		_uiRoot = GetNodeOrNull<Control>("CanvasLayer/UIRoot");
+		if (_uiRoot != null)
+		{
+			_uiRoot.Show();
+			_uiRoot.ProcessMode = ProcessModeEnum.Inherit;
+			GD.Print($"[MAIN DEBUG] Lobby UI Force Shown for Peer: {(Multiplayer.HasMultiplayerPeer() ? Multiplayer.GetUniqueId() : 0)}");
+		}
+		else
+		{
+			GD.PrintErr("❌ [MAIN DEBUG] ERROR: CanvasLayer/UIRoot NOT FOUND!");
+		}
 
-		// ২. কাস্টম স্পন ফাংশন সেট করা (নিশ্চিত করুন Inspector-এ PlayerSpawner-এর Auto Spawn List ফাঁকা আছে)
+		Input.MouseMode = Input.MouseModeEnum.Visible;
+
+		_ipInput = GetNodeOrNull<LineEdit>("CanvasLayer/UIRoot/VBoxContainer/IPInput");
+		_hostButton = GetNodeOrNull<Button>("CanvasLayer/UIRoot/VBoxContainer/HostButton");
+		_joinButton = GetNodeOrNull<Button>("CanvasLayer/UIRoot/VBoxContainer/JoinButton");
+
+		// ২. স্পনার সেটআপ
+		_playerSpawner = GetNode<MultiplayerSpawner>("PlayerSpawner");
+		_lootSpawner = GetNodeOrNull<MultiplayerSpawner>("LootSpawner");
+
 		_playerSpawner.SpawnFunction = Callable.From<Dictionary, Node>(CustomSpawnPlayer);
 
+		// ৩. স্পন পয়েন্ট সংগ্রহ
 		if (SpawnPointsPath != null && !SpawnPointsPath.IsEmpty)
 		{
 			_spawnPointsNode = GetNode<Node3D>(SpawnPointsPath);
+			_spawnPoints.Clear();
 
 			foreach (Node child in _spawnPointsNode.GetChildren())
 			{
@@ -42,54 +60,98 @@ public partial class MainManager : Node3D
 		}
 		else
 		{
-			GD.PrintErr("SpawnPointsPath is not assigned in MainManager!");
+			GD.PrintErr("SpawnPointsPath is not assigned in MainManager Inspector!");
 		}
 
-		_hostButton.Pressed += OnHostPressed;
-		_joinButton.Pressed += OnJoinPressed;
+		// ৪. বাটন ইভেন্ট বাইন্ডিং
+		if (_hostButton != null) _hostButton.Pressed += OnHostPressed;
+		if (_joinButton != null) _joinButton.Pressed += OnJoinPressed;
 
-		NetworkManager network = GetNode<NetworkManager>("/root/NetworkManager");
-		network.PlayerConnected += OnPlayerConnected;
-		network.PlayerDisconnected += OnPlayerDisconnected;
+		// ৫. NetworkManager ইভেন্ট সেফ সাবস্ক্রিপশন
+		NetworkManager network = GetNodeOrNull<NetworkManager>("/root/NetworkManager");
+		if (network != null)
+		{
+			network.PlayerConnected -= OnPlayerConnected;
+			network.PlayerDisconnected -= OnPlayerDisconnected;
+
+			network.PlayerConnected += OnPlayerConnected;
+			network.PlayerDisconnected += OnPlayerDisconnected;
+		}
+
+		// ৬. গেম ওভার হলে বা লবিতে ফিরলে HUD প্যানেল দুটি নিশ্চিত লুকিয়ে রাখা
+		HUDManager hud = GetNodeOrNull<HUDManager>("CanvasLayer/HUDManager");
+		if (hud == null)
+		{
+			hud = GetTree().Root.FindChild("HUDManager", recursive: true, owned: false) as HUDManager;
+		}
+		if (hud != null)
+		{
+			hud.GetNodeOrNull<Control>("DeathPanel")?.Hide();
+			hud.GetNodeOrNull<Control>("VictoryPanel")?.Hide();
+		}
+	}
+
+	public override void _ExitTree()
+	{
+		if (_hostButton != null) _hostButton.Pressed -= OnHostPressed;
+		if (_joinButton != null) _joinButton.Pressed -= OnJoinPressed;
+
+		NetworkManager network = GetNodeOrNull<NetworkManager>("/root/NetworkManager");
+		if (network != null)
+		{
+			network.PlayerConnected -= OnPlayerConnected;
+			network.PlayerDisconnected -= OnPlayerDisconnected;
+		}
 	}
 
 	private void OnHostPressed()
 	{
 		NetworkManager network = GetNode<NetworkManager>("/root/NetworkManager");
+		network.ResetNetwork();
+
 		if (network.HostGame() == Error.Ok)
 		{
-			_uiRoot.Hide();
-			_uiRoot.ProcessMode = ProcessModeEnum.Disabled;
+			_uiRoot?.Hide();
+
+			// Host করার সাথে সাথে SafeZone অন করা
+			var safeZone = GetNodeOrNull<SafeZone>("MeshInstance3D") ?? GetNodeOrNull<SafeZone>("SafeZone");
+			if (safeZone != null)
+			{
+				safeZone.Show();
+				safeZone.SetProcess(true);
+				safeZone.SetPhysicsProcess(true);
+			}
 
 			SpawnPlayer(Multiplayer.GetUniqueId());
 
-			// টেস্ট করার জন্য দুটি লুট স্পন করা
-			SpawnLoot(new Vector3(2, 1, 2));
-			SpawnLoot(new Vector3(-2, 1, -2));
+			SpawnLoot(new Vector3(0, 0.5f, 3));
+			SpawnLoot(new Vector3(0, 0.5f, -3));
 		}
 	}
 
 	private void OnJoinPressed()
 	{
 		NetworkManager network = GetNode<NetworkManager>("/root/NetworkManager");
-		string ip = string.IsNullOrEmpty(_ipInput.Text) ? NetworkManager.DefaultAddress : _ipInput.Text;
+		network.ResetNetwork();
+
+		string ip = string.IsNullOrEmpty(_ipInput?.Text) ? NetworkManager.DefaultAddress : _ipInput.Text;
 
 		if (network.JoinGame(ip) == Error.Ok)
 		{
-			_uiRoot.Hide();
-			_uiRoot.ProcessMode = ProcessModeEnum.Disabled;
+			_uiRoot?.Hide();
 		}
 	}
 
 	private void OnPlayerConnected(long peerId)
 	{
-		if (!Multiplayer.IsServer()) return;
+		if (!Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
+		GD.Print($"[MainManager] Spawning connected player with Peer ID: {peerId}");
 		SpawnPlayer(peerId);
 	}
 
 	private void OnPlayerDisconnected(long peerId)
 	{
-		if (!Multiplayer.IsServer()) return;
+		if (!Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
 
 		Node playerNode = GetNodeOrNull($"Player_{peerId}");
 		if (IsInstanceValid(playerNode) && playerNode is Player player)
@@ -100,17 +162,19 @@ public partial class MainManager : Node3D
 
 	private void SpawnPlayer(long peerId)
 	{
-		if (PlayerScene == null)
-		{
-			GD.PrintErr("PlayerScene is not assigned in MainManager!");
-			return;
-		}
+		if (PlayerScene == null) return;
 
 		Vector3 spawnPos = Vector3.Zero;
+
 		if (_spawnPoints.Count > 0)
 		{
-			int idx = (int)(GD.Randi() % _spawnPoints.Count);
+			int idx = (int)(Mathf.Abs(peerId) % _spawnPoints.Count);
 			spawnPos = _spawnPoints[idx].GlobalPosition;
+		}
+		else
+		{
+			float xOffset = (peerId == 1) ? 4.0f : -4.0f;
+			spawnPos = new Vector3(xOffset, 1.0f, 0);
 		}
 
 		var data = new Dictionary
@@ -147,7 +211,7 @@ public partial class MainManager : Node3D
 
 	private void SpawnLoot(Vector3 position)
 	{
-		if (!Multiplayer.IsServer()) return;
+		if (!Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
 		if (LootItemScene == null)
 		{
 			GD.PrintErr("LootItemScene is not assigned in MainManager Inspector!");
@@ -155,29 +219,32 @@ public partial class MainManager : Node3D
 		}
 
 		var loot = LootItemScene.Instantiate<LootItem>();
+		loot.Name = $"Loot_{GD.Randi()}";
 		loot.Position = position;
-		
-		// LootSpawner অটোমেটিক এই নোডকে নেটওয়ার্কে সিঙ্ক করে পাঠাবে (Auto Spawn List অনুযায়ী)
-		AddChild(loot, true); 
+
+		AddChild(loot, true);
 	}
 
 	public void CheckVictoryCondition()
 	{
-		if (!Multiplayer.IsServer()) return;
+		if (!Multiplayer.HasMultiplayerPeer() || !Multiplayer.IsServer()) return;
 
 		GetTree().CreateTimer(0.1f).Timeout += () =>
 		{
 			var alivePlayers = GetTree().GetNodesInGroup("Players");
 
-			if (alivePlayers.Count == 1)
+			if (alivePlayers.Count <= 1)
 			{
-				Player winner = alivePlayers[0] as Player;
-				GD.Print($"🏆 [Server] GAME OVER! Winner is: {winner.Name}");
-
-				var safeZone = GetNodeOrNull<SafeZone>("SafeZone");
+				var safeZone = GetNodeOrNull<SafeZone>("MeshInstance3D") ?? GetNodeOrNull<SafeZone>("SafeZone");
 				safeZone?.StopZoneTimers();
 
-				Rpc(nameof(ShowVictoryScreenRpc), winner.Name);
+				if (alivePlayers.Count == 1)
+				{
+					Player winner = alivePlayers[0] as Player;
+					GD.Print($"🏆 [Server] GAME OVER! Winner is: {winner.Name}");
+
+					Rpc(nameof(ShowVictoryScreenRpc), winner.Name);
+				}
 			}
 		};
 	}
@@ -186,5 +253,25 @@ public partial class MainManager : Node3D
 	private void ShowVictoryScreenRpc(string winnerName)
 	{
 		GD.Print($"🎉 Winner Announced: {winnerName} won the match!");
+
+		var players = GetTree().GetNodesInGroup("Players");
+		foreach (Node node in players)
+		{
+			if (node is Player player)
+			{
+				player.SetProcessInput(false);
+				player.SetPhysicsProcess(false);
+			}
+		}
+
+		Input.MouseMode = Input.MouseModeEnum.Visible;
+
+		HUDManager hud = GetNodeOrNull<HUDManager>("CanvasLayer/HUDManager");
+		if (hud == null)
+		{
+			hud = GetTree().Root.FindChild("HUDManager", recursive: true, owned: false) as HUDManager;
+		}
+
+		hud?.ShowVictoryScreen(winnerName);
 	}
 }

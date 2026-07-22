@@ -3,6 +3,7 @@
 [ext_resource type="Script" uid="uid://cadyeexb0tcdr" path="res://Scripts/MainManager.cs" id="1_r150o"]
 [ext_resource type="PackedScene" uid="uid://d22hdvnofp1fk" path="res://Scenes/Player.tscn" id="2_idj7w"]
 [ext_resource type="PackedScene" uid="uid://dwuib0bovonfj" path="res://Scenes/LootItem.tscn" id="3_kln2b"]
+[ext_resource type="Script" uid="uid://c5r8i14ah6q6c" path="res://Scripts/HUDManager.cs" id="4_pbw6q"]
 [ext_resource type="Script" uid="uid://dop4xml6v71k6" path="res://Scripts/SafeZone.cs" id="4_rgh2o"]
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_33a74"]
@@ -22,8 +23,8 @@ albedo_color = Color(1, 0.04000002, 0.04000002, 0.5137255)
 [node name="Main" type="Node3D" unique_id=599820504]
 script = ExtResource("1_r150o")
 PlayerScene = ExtResource("2_idj7w")
-SpawnPointsPath = NodePath("SpawnPoints")
 LootItemScene = ExtResource("3_kln2b")
+SpawnPointsPath = NodePath("SpawnPoints")
 
 [node name="Floor" type="StaticBody3D" parent="." unique_id=764323577]
 
@@ -42,10 +43,10 @@ environment = SubResource("Environment_33a74")
 [node name="SpawnPoints" type="Node3D" parent="." unique_id=481062934]
 
 [node name="Marker3D" type="Marker3D" parent="SpawnPoints" unique_id=1514987459]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 1, 0)
 
 [node name="Marker3D2" type="Marker3D" parent="SpawnPoints" unique_id=93064229]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 2, 3)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 1, 0)
 
 [node name="PlayerSpawner" type="MultiplayerSpawner" parent="." unique_id=650601306]
 spawn_path = NodePath("..")
@@ -81,6 +82,83 @@ text = "Host"
 [node name="JoinButton" type="Button" parent="CanvasLayer/UIRoot/VBoxContainer" unique_id=1822187981]
 layout_mode = 2
 text = "Join"
+
+[node name="HUDManager" type="Node" parent="CanvasLayer" unique_id=1985363576]
+script = ExtResource("4_pbw6q")
+
+[node name="DeathPanel" type="Control" parent="CanvasLayer/HUDManager" unique_id=680884190]
+visible = false
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="DeathLabel" type="Label" parent="CanvasLayer/HUDManager/DeathPanel" unique_id=79035075]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -38.0
+offset_top = -11.5
+offset_right = 38.0
+offset_bottom = 11.5
+grow_horizontal = 2
+grow_vertical = 2
+text = "YOU DIED"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="VictoryPanel" type="Control" parent="CanvasLayer/HUDManager" unique_id=1461298425]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VictoryLabel" type="Label" parent="CanvasLayer/HUDManager/VictoryPanel" unique_id=1997997591]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -42.5
+offset_top = -11.5
+offset_right = 42.5
+offset_bottom = 11.5
+grow_horizontal = 2
+grow_vertical = 2
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="WinnerText" type="Label" parent="CanvasLayer/HUDManager/VictoryPanel" unique_id=284775635]
+layout_mode = 0
+offset_left = 558.0
+offset_top = 259.0
+offset_right = 598.0
+offset_bottom = 282.0
+
+[node name="RestartButton" type="Button" parent="CanvasLayer/HUDManager/VictoryPanel" unique_id=466729105]
+custom_minimum_size = Vector2(160, 40)
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -80.0
+offset_top = -20.0
+offset_right = 80.0
+offset_bottom = 20.0
+grow_horizontal = 2
+grow_vertical = 2
+offset_transform_enabled = true
+text = "Restart Match"
 
 [node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1060245361]
 material_override = SubResource("StandardMaterial3D_l1wre")
