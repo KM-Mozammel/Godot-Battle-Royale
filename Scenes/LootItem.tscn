@@ -1,0 +1,22 @@
+[gd_scene format=3 uid="uid://dwuib0bovonfj"]
+
+[ext_resource type="Script" uid="uid://dqoa37amd4a1n" path="res://Scripts/LootItem.cs" id="1_yt0ii"]
+
+[sub_resource type="ORMMaterial3D" id="ORMMaterial3D_l1wre"]
+albedo_color = Color(1, 0.11372549, 1, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_33a74"]
+material = SubResource("ORMMaterial3D_l1wre")
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_33a74"]
+
+[node name="LootItem" type="Area3D" unique_id=1991881960]
+collision_layer = 4
+script = ExtResource("1_yt0ii")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1955877686]
+mesh = SubResource("BoxMesh_33a74")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1560289033]
+shape = SubResource("BoxShape3D_33a74")
+debug_color = Color(0.7061444, 0.3751133, 0.8025759, 0.41960785)

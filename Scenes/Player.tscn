@@ -1,0 +1,35 @@
+[gd_scene format=3 uid="uid://d22hdvnofp1fk"]
+
+[ext_resource type="Script" uid="uid://d1p23xddyhh2l" path="res://Scripts/Player.cs" id="1_rpqav"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_yt0ii"]
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_l1wre"]
+
+[sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_kyqiw"]
+properties/0/path = NodePath(".:position")
+properties/0/spawn = true
+properties/0/replication_mode = 1
+properties/1/path = NodePath(".:rotation")
+properties/1/spawn = true
+properties/1/replication_mode = 1
+
+[node name="Player" type="CharacterBody3D" unique_id=466921928]
+script = ExtResource("1_rpqav")
+
+[node name="HealthLabel" type="Label3D" parent="." unique_id=1411110399]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
+billboard = 1
+text = "Health: 100"
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1167331769]
+shape = SubResource("BoxShape3D_yt0ii")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1295785823]
+mesh = SubResource("CapsuleMesh_l1wre")
+
+[node name="Camera3D" type="Camera3D" parent="." unique_id=270269574]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
+
+[node name="MultiplayerSynchronizer" type="MultiplayerSynchronizer" parent="." unique_id=1324351164]
+replication_config = SubResource("SceneReplicationConfig_kyqiw")
